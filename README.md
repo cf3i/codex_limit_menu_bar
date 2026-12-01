@@ -1,22 +1,23 @@
-# Codex & Claude Limit Menu Bar
+# Codex, Claude & Gemini Limit Menu Bar
 
-A lightweight native macOS menu bar app that shows how much of your Codex and Claude subscription limits remain.
+A lightweight native macOS menu bar app that shows how much of your Codex, Claude, and Gemini subscription limits remain.
 
-The menu bar displays **Codex weekly remaining first, Claude five-hour remaining second**: `91% | 94%`. Open the panel for Codex's weekly limit and Claude's five-hour and weekly limits, reset times, update time, and usage dashboard. Codex's panel follows the windows actually returned by its account endpoint.
+The menu bar displays remaining percentages for the providers you check (**Codex weekly**, **Claude five-hour**, **Gemini five-hour** with weekly fallback): `91% | 94% | 99%`. Use the **Show** checkboxes in the panel to display any single provider or combination of providers. Open the panel for detailed limits, reset times, update time, and usage dashboards.
 
-Codex uses the official App Server `account/rateLimits/read` endpoint. Claude usage is requested through the installed Claude Code CLI using its streaming `get_usage` control request. This Claude protocol is internal and may change. Claude Code owns authentication and token renewal; this app never reads Claude login credentials or accesses Keychain directly.
+Codex uses the official App Server `account/rateLimits/read` endpoint. Claude usage is requested through the installed Claude Code CLI using its streaming `get_usage` control request. Gemini usage is requested through the installed Antigravity CLI (`agy --output-format=json -p=/usage`). Each CLI owns its own authentication and token renewal; this app never reads login credentials or accesses Keychain directly.
 
 ## Features
 
-- Codex weekly and Claude five-hour remaining percentages directly in the macOS menu bar
-- Codex weekly usage and Claude five-hour/weekly usage, plus additional windows when returned
+- Codex weekly, Claude five-hour, and Gemini five-hour/weekly remaining percentages directly in the macOS menu bar
+- Provider visibility checkboxes (**Codex**, **Claude**, **Gemini**) so you can show any single provider or combination; unchecked providers are hidden and skipped during refresh
+- Detailed windows (including 5-hour, weekly, and model-group limits) when returned by each provider
 - Reset countdowns and exact reset-time tooltips
 - Automatic refresh every five minutes, on wake, and when stale data is opened
-- Automatic Claude access-token renewal through the installed Claude Code CLI
-- Independent refresh buttons and usage dashboards for both accounts
-- Separate caches and error states; one account's failure does not block the other
+- Automatic token renewal handled by the installed CLIs
+- Independent refresh buttons and usage dashboards for each account
+- Separate caches and error states; one account's failure does not block the others
 - Last-known readings are visibly marked, with the last successful update time
-- Claude failures retain the last reading and trigger a cooldown with exponential backoff
+- Claude and Gemini failures retain the last reading and trigger a cooldown with exponential backoff
 - Optional launch at login
 - Automatic Codex CLI discovery plus a manual executable picker
 
@@ -26,8 +27,9 @@ Codex uses the official App Server `account/rateLimits/read` endpoint. Claude us
 - Swift 6.1 / Xcode 16 or newer to build
 - A recent Codex CLI installation signed in with ChatGPT for Codex limits
 - A recent Claude Code signed in with a Claude subscription for Claude limits (usage reads require `--safe-mode` and the streaming `get_usage` protocol; verified with 2.1.289)
+- Antigravity CLI (`agy`) signed in with your Google account for Gemini limits
 
-Either account can be used independently; an unavailable account shows `--` in its position.
+Each account can be used independently; uncheck providers you don't use, or an unavailable checked account shows `--` in its position.
 
 Sign in to the accounts you want to display:
 
@@ -35,6 +37,7 @@ Sign in to the accounts you want to display:
 codex --version
 codex login
 claude auth login
+agy
 ```
 
 ## Download and install
@@ -76,7 +79,7 @@ swift test
 Optional live checks against your signed-in accounts (credentials are not printed):
 
 ```bash
-CODEX_LIMIT_LIVE_TEST=1 CLAUDE_LIMIT_LIVE_TEST=1 swift test --filter testLive
+CODEX_LIMIT_LIVE_TEST=1 CLAUDE_LIMIT_LIVE_TEST=1 GEMINI_LIMIT_LIVE_TEST=1 swift test --filter testLive
 ```
 
 Render app-only layout previews with sample data (no desktop capture):
@@ -101,7 +104,9 @@ The app decodes only quota windows from the response. Claude Code handles its ow
 
 Concurrent requests share one helper, with a 60-second timeout and forced cleanup of an unresponsive process. Initialization, a zero exit code, or a null `rate_limits` response alone is never treated as successful usage retrieval. The CLI does not expose HTTP errors or `Retry-After` through this response, so any failed read preserves the cache and backs off from five minutes to a maximum of one hour. A successful read resets the backoff.
 
-Claude's second menu bar value uses the aggregate `five_hour` window. If that window is absent, it shows `--`; a weekly or model-specific limit is never substituted. Claude's weekly limit remains available in the expanded panel. Remaining percentages are `100 - utilization`, clamped to 0–100. Both accounts refresh independently every five minutes, on wake, and when the panel opens with stale data. Claude's cooldown also applies to manual refresh.
+For Gemini, the app locates `agy` (Antigravity CLI), runs `agy --print-timeout=30s --output-format=json -p=/usage` inside an empty temporary directory with zero model turns or token consumption, and decodes the returned quota groups and windows. Antigravity CLI handles Google login and token refresh; this app never reads credential files. The menu bar shows Gemini's 5-hour remaining percentage when present (falling back to weekly on weekly-only plans), while the expanded panel shows all returned Gemini and third-party model windows.
+
+All visible accounts refresh independently every five minutes, on wake, and when the panel opens with stale data. Unchecked providers are excluded from both the menu bar and automatic refreshes. Claude and Gemini cooldowns also apply to manual refreshes.
 
 ## Privacy
 
@@ -111,6 +116,7 @@ Claude's second menu bar value uses the aggregate `five_hour` window. If that wi
 - No authentication tokens saved in app settings, files, or logs
 - Codex account requests go through the locally installed Codex CLI
 - Claude requests and renewal go through the locally installed Claude Code CLI; this app receives no authentication tokens and does not read Keychain or credential files
+- Gemini requests go through the locally installed Antigravity CLI (`agy`); this app receives no Google credentials or tokens
 - Only quota fields from helper output are decoded; other output is discarded and no conversation is submitted
 - Cached snapshots contain only quota values, reset times, plan names, and their fetch time
 
@@ -126,6 +132,8 @@ If the app cannot find Codex CLI, click **Choose Codex CLI…** in the error pan
 If usage cannot be loaded, run `codex` in Terminal and use `/status` to confirm the same account is signed in.
 
 For Claude, login and access-token renewal are handled by Claude Code. If usage fails or times out, open Claude Code and check `/usage`, then refresh this app after its retry cooldown. Sign in again only if Claude Code asks you to. If the CLI is missing or too old, install/update it. The menu-bar app no longer requests access to `Claude Code-credentials`; if an old version is still showing that prompt, quit it and launch the updated app from Applications. The official CLI may still require its own normal login or Keychain approval. Failures display the next allowed retry time and retain the last successful reading.
+
+For Gemini, login and token renewal are handled by Antigravity CLI (`agy`). If Gemini usage fails or `agy` is not found, install Antigravity CLI (`~/.local/bin/agy`), sign in by running `agy`, and verify `/usage` works in Terminal. If you do not use one of the providers, uncheck it in the **Show** bar at the top of the panel to hide it from the menu bar and skip refreshing it.
 
 ## References
 

@@ -8,33 +8,17 @@ struct StatusPanelView: View {
     TimelineView(.periodic(from: .now, by: 30)) { _ in
       VStack(alignment: .leading, spacing: 14) {
         header
+        providerPicker
         Divider()
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
-            UsageProviderSection(
-              name: "Codex", snapshot: store.snapshot,
-              isRefreshing: store.isCodexRefreshing,
-              showsLastKnownData: store.codexShowsLastKnownData,
-              errorMessage: store.errorMessage,
-              dashboardURL: URL(string: "https://chatgpt.com/codex/settings/usage")!,
-              canRefresh: !store.isCodexRefreshing,
-              onRefresh: { Task { await store.refreshCodex() } },
-              chooseExecutable: store.codexExecutableURL == nil
-                ? { store.chooseCodexExecutable() } : nil
-            )
-            Divider()
-            UsageProviderSection(
-              name: "Claude", snapshot: store.claudeSnapshot,
-              isRefreshing: store.isClaudeRefreshing,
-              showsLastKnownData: store.claudeShowsLastKnownData,
-              errorMessage: store.claudeErrorMessage,
-              nextRetryAt: store.claudeNextRetryAt,
-              dashboardURL: URL(string: "https://claude.ai/settings/usage")!,
-              canRefresh: store.canRefreshClaude,
-              onRefresh: {
-                Task { await store.refreshClaude() }
+            ForEach(Array(store.orderedVisibleProviders.enumerated()), id: \.element.id) {
+              index, provider in
+              if index > 0 {
+                Divider()
               }
-            )
+              providerSection(for: provider)
+            }
           }
           .padding(.trailing, 2)
         }
@@ -57,8 +41,8 @@ struct StatusPanelView: View {
         .symbolRenderingMode(.hierarchical)
         .foregroundStyle(.tint)
       VStack(alignment: .leading, spacing: 2) {
-        Text("Codex & Claude").font(.headline)
-        Text("Codex weekly · Claude 5h remaining")
+        Text(store.headerTitle).font(.headline)
+        Text(store.headerSubtitle)
           .font(.caption).foregroundStyle(.secondary)
       }
       Spacer()
@@ -72,8 +56,84 @@ struct StatusPanelView: View {
         }
       }
       .buttonStyle(.borderless)
-      .help("Refresh both accounts")
-      .disabled(store.isRefreshing)
+      .help("Refresh visible accounts")
+      .disabled(store.isRefreshing || !store.canRefreshVisible)
+    }
+  }
+
+  private var providerPicker: some View {
+    HStack(spacing: 12) {
+      Text("Show")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      ForEach(UsageProvider.allCases) { provider in
+        Toggle(
+          provider.displayName,
+          isOn: Binding(
+            get: { store.isProviderVisible(provider) },
+            set: { isOn in
+              store.setProviderVisible(provider, isOn)
+              if isOn {
+                Task { await store.refreshIfStale(provider) }
+              }
+            }
+          )
+        )
+        .toggleStyle(.checkbox)
+        .disabled(!store.canDisableProvider(provider))
+      }
+      Spacer(minLength: 0)
+    }
+    .controlSize(.small)
+  }
+
+  @ViewBuilder
+  private func providerSection(for provider: UsageProvider) -> some View {
+    switch provider {
+    case .codex:
+      UsageProviderSection(
+        name: "Codex",
+        cliName: "Codex CLI",
+        snapshot: store.snapshot,
+        isRefreshing: store.isCodexRefreshing,
+        showsLastKnownData: store.codexShowsLastKnownData,
+        errorMessage: store.errorMessage,
+        dashboardURL: URL(string: "https://chatgpt.com/codex/settings/usage")!,
+        canRefresh: !store.isCodexRefreshing,
+        onRefresh: { Task { await store.refreshCodex() } },
+        chooseExecutable: store.codexExecutableURL == nil
+          ? { store.chooseCodexExecutable() } : nil
+      )
+    case .claude:
+      UsageProviderSection(
+        name: "Claude",
+        cliName: "Claude Code",
+        snapshot: store.claudeSnapshot,
+        isRefreshing: store.isClaudeRefreshing,
+        showsLastKnownData: store.claudeShowsLastKnownData,
+        errorMessage: store.claudeErrorMessage,
+        nextRetryAt: store.claudeNextRetryAt,
+        dashboardURL: URL(string: "https://claude.ai/settings/usage")!,
+        canRefresh: store.canRefreshClaude,
+        onRefresh: {
+          Task { await store.refreshClaude() }
+        }
+      )
+    case .gemini:
+      UsageProviderSection(
+        name: "Gemini",
+        cliName: "Antigravity CLI (agy)",
+        snapshot: store.geminiSnapshot,
+        isRefreshing: store.isGeminiRefreshing,
+        showsLastKnownData: store.geminiShowsLastKnownData,
+        errorMessage: store.geminiErrorMessage,
+        nextRetryAt: store.geminiNextRetryAt,
+        dashboardURL: URL(string: "https://antigravity.google")!,
+        canRefresh: store.canRefreshGemini,
+        onRefresh: {
+          Task { await store.refreshGemini() }
+        }
+      )
     }
   }
 
@@ -103,6 +163,7 @@ struct StatusPanelView: View {
 
 private struct UsageProviderSection: View {
   let name: String
+  let cliName: String
   let snapshot: UsageSnapshot?
   let isRefreshing: Bool
   let showsLastKnownData: Bool
@@ -157,7 +218,7 @@ private struct UsageProviderSection: View {
         .padding(.vertical, 8)
       } else {
         Text(errorMessage == nil
-          ? "No usage data. Sign in to \(name) CLI, then refresh."
+          ? "No usage data. Sign in to \(cliName), then refresh."
           : "No usage data yet.")
           .font(.caption).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

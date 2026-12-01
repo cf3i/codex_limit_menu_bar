@@ -19,6 +19,15 @@ private struct PreviewClaudeClient: ClaudeUsageFetching {
   }
 }
 
+private struct PreviewGeminiClient: GeminiUsageFetching {
+  let snapshot: UsageSnapshot
+  let error: GeminiUsageClientError?
+  func fetchRateLimits() async throws -> UsageSnapshot {
+    if let error { throw error }
+    return snapshot
+  }
+}
+
 @MainActor
 final class PanelRenderingTests: XCTestCase {
   func testPanelIntrinsicSizeKeepsUsageVisible() async throws {
@@ -47,6 +56,25 @@ final class PanelRenderingTests: XCTestCase {
       ), planType: "pro"
     )])
     let claude = fixture("claude", primary: 6, secondary: 19)
+    let gemini = UsageSnapshot(fetchedAt: now, buckets: [
+      CodexRateLimitBucket(
+        limitId: "gemini", limitName: "Gemini",
+        primary: CodexRateLimitWindow(
+          usedPercent: 2, windowDurationMins: 300,
+          resetsAt: now.addingTimeInterval(18_000).timeIntervalSince1970
+        ),
+        secondary: CodexRateLimitWindow(
+          usedPercent: 1, windowDurationMins: 10_080,
+          resetsAt: now.addingTimeInterval(604_800).timeIntervalSince1970
+        )
+      ),
+      CodexRateLimitBucket(
+        limitId: "gemini-claude-and-gpt-models", limitName: "Claude and GPT models",
+        primary: CodexRateLimitWindow(usedPercent: 0, windowDurationMins: 300, resetsAt: nil),
+        secondary: CodexRateLimitWindow(usedPercent: 0, windowDurationMins: 10_080, resetsAt: nil)
+      ),
+    ])
+
     for failed in [false, true] {
       let suite = "CodexLimitMenuBarPreview.\(UUID().uuidString)"
       let defaults = UserDefaults(suiteName: suite)!
@@ -55,6 +83,7 @@ final class PanelRenderingTests: XCTestCase {
       let store = UsageStore(
         client: PreviewCodexClient(snapshot: codex),
         claudeClient: PreviewClaudeClient(snapshot: claude, error: failed ? .cliFailed : nil),
+        geminiClient: PreviewGeminiClient(snapshot: gemini, error: nil),
         locator: CodexLocator(userDefaults: defaults), defaults: defaults, startAutomatically: false
       )
       await store.refresh()
